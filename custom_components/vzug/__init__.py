@@ -9,8 +9,15 @@ from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from yarl import URL
 
-from . import api, config_flow
-from .const import CONF_BASE_URL, DOMAIN
+from . import api
+from .const import (
+    CONF_BASE_URL,
+    CONF_CONFIG_INTERVAL,
+    CONF_STATE_INTERVAL,
+    DEFAULT_CONFIG_INTERVAL,
+    DEFAULT_STATE_INTERVAL,
+    DOMAIN,
+)
 from .shared import Shared
 
 _LOGGER = logging.getLogger(__name__)
@@ -37,44 +44,52 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     # Get update intervals from options, or use defaults
     options = entry.options
-    state_interval = timedelta(
-        seconds=options.get("update_interval_state_seconds", 30)
-    )
-    config_interval = timedelta(
-        minutes=options.get("update_interval_config_minutes", 5)
+    if state_seconds := options.get(CONF_STATE_INTERVAL):
+        state_interval = timedelta(seconds=state_seconds)
+    else:
+        state_interval = DEFAULT_STATE_INTERVAL
+    if config_minutes := options.get(CONF_CONFIG_INTERVAL):
+        config_interval = timedelta(minutes=config_minutes)
+    else:
+        config_interval = DEFAULT_CONFIG_INTERVAL
+
+    shared = Shared(
+        hass,
+        base_url,
+        credentials,
+        config_entry=entry,
+        state_interval=state_interval,
+        config_interval=config_interval,
     )
 
-    shared = Shared(hass, base_url, credentials)
-    # Override default intervals with user-configured values
-    shared.state_coord.update_interval = state_interval
-    shared.config_coord.update_interval = config_interval
-
-    await shared.async_config_entry_first_refresh()
+    try:
+        await shared.async_config_entry_first_refresh()
+    except Exception:
+        # the coordinators never started, so the http client would leak otherwise
+        await shared.client.aclose()
+        raise
 
     hass.data.setdefault(DOMAIN, {})
     hass.data[DOMAIN][entry.entry_id] = shared
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
+    # apply new polling intervals as soon as the options are saved
+    entry.async_on_unload(entry.add_update_listener(async_reload_entry))
+
     return True
 
 
-async def async_get_options_flow(
-    config_entry: ConfigEntry,
-) -> config_flow.OptionsFlowHandler:
-    """Get the options flow for this handler.
-    
-    This allows users to configure update intervals for state and config
-    coordinators via the Home Assistant UI.
-    """
-    return config_flow.OptionsFlowHandler()
+async def async_reload_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Reload the config entry when its options change."""
+    await hass.config_entries.async_reload(entry.entry_id)
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Unload a config entry."""
     if unload_ok := await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
-        shared: Shared
-        if shared := hass.data[DOMAIN].pop(entry.entry_id):
+        shared: Shared | None = hass.data[DOMAIN].pop(entry.entry_id, None)
+        if shared is not None:
             await shared.async_shutdown()
 
     return unload_ok
@@ -111,22 +126,28 @@ async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         except KeyError:
             credentials = None
         base_url = URL(new_data[CONF_BASE_URL])
-        shared = Shared(hass, base_url, credentials)
-        await shared.async_config_entry_first_refresh()
+        shared = Shared(hass, base_url, credentials, config_entry=entry)
+        try:
+            await shared.async_config_entry_first_refresh()
 
-        old_prefix = shared.state_coord.data.device.get(
-            "deviceUuid", ""
-        ) or shared.state_coord.data.device.get("Serial", "")
-        mac_addr = dr.format_mac(shared.meta.mac_address)
+            old_prefix = shared.state_coord.data.device.get(
+                "deviceUuid", ""
+            ) or shared.state_coord.data.device.get("Serial", "")
+            mac_addr = dr.format_mac(shared.meta.mac_address)
 
-        for entity in entities:
-            # migrate unique_id_prefix from 'device_uuid' or 'device_serial' to 'mac_addr'
-            if old_prefix not in entity.unique_id:
-                continue
+            for entity in entities:
+                # migrate unique_id_prefix from 'device_uuid' or 'device_serial' to 'mac_addr'
+                if old_prefix not in entity.unique_id:
+                    continue
 
-            new_uid = entity.unique_id.replace(old_prefix, mac_addr)
-            _LOGGER.debug("migrate unique id '%s' to '%s'", entity.unique_id, new_uid)
-            entity_reg.async_update_entity(entity.entity_id, new_unique_id=new_uid)
+                new_uid = entity.unique_id.replace(old_prefix, mac_addr)
+                _LOGGER.debug(
+                    "migrate unique id '%s' to '%s'", entity.unique_id, new_uid
+                )
+                entity_reg.async_update_entity(entity.entity_id, new_unique_id=new_uid)
+        finally:
+            # this instance is only used for the migration itself
+            await shared.async_shutdown()
 
     hass.config_entries.async_update_entry(
         entry,

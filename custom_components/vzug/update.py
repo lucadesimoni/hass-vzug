@@ -8,10 +8,10 @@ from homeassistant.components.update import (
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from . import api
 from .const import DOMAIN
+from .helpers import VZugEntity
 from .shared import Shared, UpdateCoordinator
 
 
@@ -26,7 +26,7 @@ async def async_setup_entry(
         async_add_entities([VZugUpdate(shared)])
 
 
-class VZugUpdate(UpdateEntity, CoordinatorEntity[UpdateCoordinator]):
+class VZugUpdate(UpdateEntity, VZugEntity[UpdateCoordinator]):
     """Entity representing firmware update status and controls.
 
     Provides information about available firmware updates and allows
@@ -35,7 +35,6 @@ class VZugUpdate(UpdateEntity, CoordinatorEntity[UpdateCoordinator]):
     """
 
     _attr_translation_key = "update"
-    _attr_has_entity_name = True
     _attr_device_class = UpdateDeviceClass.FIRMWARE
     _attr_auto_update = False
     _attr_supported_features = (
@@ -56,14 +55,6 @@ class VZugUpdate(UpdateEntity, CoordinatorEntity[UpdateCoordinator]):
         self._attr_unique_id = f"{shared.unique_id_prefix}-update"
         self._attr_device_info = shared.device_info
         self._attr_latest_version = None
-
-    @property
-    def available(self) -> bool:
-        """Return if entity is available."""
-        return (
-            self.coordinator.last_update_success
-            and self.coordinator.data is not None
-        )
 
     def get_update_component(self) -> api.UpdateComponent:
         try:

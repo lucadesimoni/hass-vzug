@@ -39,6 +39,22 @@
       }
     }
   },
+  "options": {
+    "step": {
+      "init": {
+        "title": "V-ZUG Optionen",
+        "description": "Legt fest, wie oft das Gerät abgefragt wird. Kürzere Intervalle liefern aktuellere Daten, belasten das Gerät aber stärker.",
+        "data": {
+          "update_interval_state_seconds": "Aktualisierungsintervall Status (Sekunden)",
+          "update_interval_config_minutes": "Aktualisierungsintervall Konfiguration (Minuten)"
+        },
+        "data_description": {
+          "update_interval_state_seconds": "Wie oft Gerätestatus, Meldungen und Eco-Informationen abgefragt werden (10-300 Sekunden).",
+          "update_interval_config_minutes": "Wie oft die Geräteeinstellungen aktualisiert werden (1-60 Minuten)."
+        }
+      }
+    }
+  },
   "entity": {
     "button": {
       "check_update": {

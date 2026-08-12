@@ -15,11 +15,10 @@ from homeassistant.const import EntityCategory
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.typing import StateType
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from . import api
 from .const import DOMAIN
-from .helpers import UserConfigEntity
+from .helpers import UserConfigEntity, VZugEntity
 from .shared import Shared, StateCoordinator
 
 # https://developers.home-assistant.io/docs/core/entity/sensor/
@@ -121,14 +120,12 @@ async def async_setup_entry(
     async_add_entities(entities)
 
 
-class StateBase(SensorEntity, CoordinatorEntity[StateCoordinator]):
+class StateBase(SensorEntity, VZugEntity[StateCoordinator]):
     """Base class for sensor entities that track device state.
 
-    These sensors are based on the state coordinator which updates every
-    30 seconds. All state-based sensors inherit from this class.
+    These sensors are based on the state coordinator, whose polling interval
+    is user-configurable. All state-based sensors inherit from this class.
     """
-
-    _attr_has_entity_name = True
 
     shared: Shared
 
@@ -145,14 +142,6 @@ class StateBase(SensorEntity, CoordinatorEntity[StateCoordinator]):
             f"{shared.unique_id_prefix}-sensor-{self.translation_key}"
         )
         self._attr_device_info = shared.device_info
-
-    @property
-    def available(self) -> bool:
-        """Return if entity is available."""
-        return (
-            self.coordinator.last_update_success
-            and self.coordinator.data is not None
-        )
 
 
 class Program(StateBase):
@@ -300,14 +289,6 @@ class LastNotification(StateBase):
 
 
 class UserConfigSensor(SensorEntity, UserConfigEntity):
-    @property
-    def available(self) -> bool:
-        """Return if entity is available."""
-        return (
-            self.coordinator.last_update_success
-            and self.coordinator.data is not None
-        )
-
     @property
     def native_value(self) -> StateType | date | datetime | Decimal:
         return self.vzug_command.get("value")

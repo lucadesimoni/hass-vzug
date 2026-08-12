@@ -1,12 +1,35 @@
+from typing import Any
+
 from homeassistant.const import EntityCategory
 from homeassistant.helpers.typing import UndefinedType
-from homeassistant.helpers.update_coordinator import CoordinatorEntity
+from homeassistant.helpers.update_coordinator import (
+    CoordinatorEntity,
+    DataUpdateCoordinator,
+)
 
 from . import api
 from .shared import ConfigCoordinator, Shared
 
 
-class UserConfigEntity(CoordinatorEntity[ConfigCoordinator]):
+class VZugEntity[CoordinatorT: DataUpdateCoordinator[Any]](
+    CoordinatorEntity[CoordinatorT]
+):
+    """Base class for entities backed by one of the V-ZUG coordinators.
+
+    Entities read their state straight off ``coordinator.data``, so on top of
+    the usual ``last_update_success`` check they are only available once that
+    data actually exists.
+    """
+
+    _attr_has_entity_name = True
+
+    @property
+    def available(self) -> bool:
+        """Return if entity is available."""
+        return super().available and self.coordinator.data is not None
+
+
+class UserConfigEntity(VZugEntity[ConfigCoordinator]):
     """Base class for entities representing user-configurable device settings.
 
     These entities are dynamically created based on the device's configuration
@@ -19,7 +42,6 @@ class UserConfigEntity(CoordinatorEntity[ConfigCoordinator]):
         vzug_command_key: Command key within the category.
     """
 
-    _attr_has_entity_name = True
     _attr_entity_category = EntityCategory.DIAGNOSTIC
 
     def __init__(self, shared: Shared, *, category_key: str, command_key: str) -> None:
@@ -43,14 +65,6 @@ class UserConfigEntity(CoordinatorEntity[ConfigCoordinator]):
             "category_key": category_key,
             "command_key": command_key,
         }
-
-    @property
-    def available(self) -> bool:
-        """Return if entity is available."""
-        return (
-            self.coordinator.last_update_success
-            and self.coordinator.data is not None
-        )
 
     @property
     def vzug_command(self) -> api.Command:

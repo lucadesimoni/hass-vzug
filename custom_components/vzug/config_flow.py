@@ -10,6 +10,7 @@ import voluptuous as vol
 from homeassistant import config_entries
 from homeassistant.components.network import Adapter, async_get_adapters
 from homeassistant.const import CONF_BASE, CONF_HOST, CONF_PASSWORD, CONF_USERNAME
+from homeassistant.core import callback
 from homeassistant.data_entry_flow import FlowResult
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
@@ -23,7 +24,18 @@ from homeassistant.helpers.service_info.dhcp import DhcpServiceInfo
 from yarl import URL
 
 from . import api
-from .const import CONF_BASE_URL, DOMAIN
+from .const import (
+    CONF_BASE_URL,
+    CONF_CONFIG_INTERVAL,
+    CONF_STATE_INTERVAL,
+    DEFAULT_CONFIG_INTERVAL,
+    DEFAULT_STATE_INTERVAL,
+    DOMAIN,
+    MAX_CONFIG_INTERVAL_MINUTES,
+    MAX_STATE_INTERVAL_SECONDS,
+    MIN_CONFIG_INTERVAL_MINUTES,
+    MIN_STATE_INTERVAL_SECONDS,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -50,6 +62,14 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
     VERSION = 2
     MINOR_VERSION = 2
+
+    @staticmethod
+    @callback
+    def async_get_options_flow(
+        config_entry: config_entries.ConfigEntry,
+    ) -> "OptionsFlowHandler":
+        """Return the options flow, which exposes the polling intervals."""
+        return OptionsFlowHandler()
 
     def __init__(self) -> None:
         self._base_url: URL | None = None
@@ -274,15 +294,14 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
             # Update intervals will be applied on next reload
             return self.async_create_entry(title="", data=user_input)
 
-        entry = self.config_entry
-        options = entry.options
+        options = self.config_entry.options
 
         # Get current values or use defaults
         current_state_interval = options.get(
-            "update_interval_state_seconds", 30
+            CONF_STATE_INTERVAL, int(DEFAULT_STATE_INTERVAL.total_seconds())
         )
         current_config_interval = options.get(
-            "update_interval_config_minutes", 5
+            CONF_CONFIG_INTERVAL, int(DEFAULT_CONFIG_INTERVAL.total_seconds() // 60)
         )
 
         return self.async_show_form(
@@ -290,27 +309,27 @@ class OptionsFlowHandler(config_entries.OptionsFlow):
             data_schema=vol.Schema(
                 {
                     vol.Required(
-                        "update_interval_state_seconds",
+                        CONF_STATE_INTERVAL,
                         default=current_state_interval,
                     ): vol.All(
                         vol.Coerce(int),
-                        vol.Range(min=10, max=300),
+                        vol.Range(
+                            min=MIN_STATE_INTERVAL_SECONDS,
+                            max=MAX_STATE_INTERVAL_SECONDS,
+                        ),
                     ),
                     vol.Required(
-                        "update_interval_config_minutes",
+                        CONF_CONFIG_INTERVAL,
                         default=current_config_interval,
                     ): vol.All(
                         vol.Coerce(int),
-                        vol.Range(min=1, max=60),
+                        vol.Range(
+                            min=MIN_CONFIG_INTERVAL_MINUTES,
+                            max=MAX_CONFIG_INTERVAL_MINUTES,
+                        ),
                     ),
                 }
             ),
-            description_placeholders={
-                "state_min": "10",
-                "state_max": "300",
-                "config_min": "1",
-                "config_max": "60",
-            },
         )
 
 

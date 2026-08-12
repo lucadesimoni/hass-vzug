@@ -1,5 +1,8 @@
 coloredlogs==15.0.1
 homeassistant==2025.6.0
+# homeassistant pins aiodns==3.4.0 but leaves pycares open, and pycares 5.x
+# removed the result types aiodns 3.4.0 imports, which breaks 'hass' on startup
+pycares<5
 ruff==0.12.8
 flask==3.1.1
 isort==6.0.1

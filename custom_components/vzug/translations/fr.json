@@ -39,6 +39,22 @@
             }
         }
     },
+    "options": {
+        "step": {
+            "init": {
+                "title": "Options V-ZUG",
+                "description": "Définit la fréquence d'interrogation de l'appareil. Des intervalles plus courts donnent des données plus fraîches mais sollicitent davantage l'appareil.",
+                "data": {
+                    "update_interval_state_seconds": "Intervalle de mise à jour de l'état (secondes)",
+                    "update_interval_config_minutes": "Intervalle de mise à jour de la configuration (minutes)"
+                },
+                "data_description": {
+                    "update_interval_state_seconds": "Fréquence d'interrogation de l'état, des notifications et des informations éco (10-300 secondes).",
+                    "update_interval_config_minutes": "Fréquence de rafraîchissement des réglages de l'appareil (1-60 minutes)."
+                }
+            }
+        }
+    },
     "entity": {
         "button": {
             "check_update": {

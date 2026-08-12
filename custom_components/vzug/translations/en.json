@@ -39,6 +39,22 @@
             }
         }
     },
+    "options": {
+        "step": {
+            "init": {
+                "title": "V-ZUG Options",
+                "description": "Adjust how often this device is polled. Shorter intervals give fresher data but put more load on the appliance.",
+                "data": {
+                    "update_interval_state_seconds": "State update interval (seconds)",
+                    "update_interval_config_minutes": "Configuration update interval (minutes)"
+                },
+                "data_description": {
+                    "update_interval_state_seconds": "How often the device status, notifications and eco info are polled (10-300 seconds).",
+                    "update_interval_config_minutes": "How often the device settings tree is refreshed (1-60 minutes)."
+                }
+            }
+        }
+    },
     "entity": {
         "button": {
             "check_update": {

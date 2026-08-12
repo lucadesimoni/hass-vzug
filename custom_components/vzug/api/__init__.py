@@ -200,6 +200,21 @@ class AggUpdateStatus:
     hh_fw_version: HhFwVersion
 
 
+def parse_api_version(raw: str) -> tuple[int, ...]:
+    """Parse a dotted API version string into a comparable tuple.
+
+    Devices sometimes report an empty or partially numeric version, so parsing
+    stops at the first component that isn't a number instead of raising.
+    """
+    parts: list[int] = []
+    for part in raw.split("."):
+        try:
+            parts.append(int(part))
+        except ValueError:
+            break
+    return tuple(parts)
+
+
 @dataclasses.dataclass(slots=True, kw_only=True)
 class AggMeta:
     mac_address: str
@@ -273,10 +288,16 @@ class VZugApi:
         transport = httpx.AsyncHTTPTransport(
             verify=False,
             limits=httpx.Limits(max_connections=3, max_keepalive_connections=1),
-            retries=5,
+            # '_command' already implements retries with backoff. Retrying here as
+            # well would multiply the two limits together (5 x 5 connect attempts).
+            retries=0,
         )
         self._client = httpx.AsyncClient(auth=auth, transport=transport)
         self._base_url = URL(base_url)
+
+    async def aclose(self) -> None:
+        """Close the underlying HTTP client and its connection pool."""
+        await self._client.aclose()
 
     async def _command(
         self,
@@ -428,7 +449,6 @@ class VZugApi:
                     attempts,
                     err,
                 )
-                continue
             except AssertionError as exc:
                 last_exc = exc
                 _LOGGER.debug(
@@ -455,15 +475,18 @@ class VZugApi:
             attempt_idx += 1
 
         if value_on_err:
-            _LOGGER.exception(
-                "Command error after %d attempts, using default: %s %s on %s @ %s",
+            # this is an expected outcome for non-essential endpoints, so we avoid
+            # logging a full traceback on every failed poll
+            _LOGGER.warning(
+                "Command error after %d attempts, using default: %s %s on %s @ %s: %r",
                 attempts,
                 command,
                 params,
                 component,
                 self._base_url,
-                exc_info=last_exc,
+                last_exc,
             )
+            _LOGGER.debug("command error detail", exc_info=last_exc)
             return value_on_err()
 
         raise last_exc
@@ -583,20 +606,16 @@ class VZugApi:
                 raise
 
         if device_info:
-            raw_api_version = device_info.get("apiVersion", "")
-            hh_api_version = tuple(map(int, (raw_api_version.split("."))))
-
             return AggMeta(
                 mac_address=mac_address,
                 model_id=device_info.get("model", ""),
                 model_name=device_info.get("description", ""),
                 device_name=device_info.get("name", ""),
                 serial_number=device_info.get("serialNumber", ""),
-                api_version=hh_api_version,
+                api_version=parse_api_version(device_info.get("apiVersion", "")),
             )
         else:
-            raw_api_version = ai_firmware.get("apiVersion", "")
-            ai_api_version = tuple(map(int, (raw_api_version.split("."))))
+            ai_api_version = parse_api_version(ai_firmware.get("apiVersion", ""))
 
             return AggMeta(
                 mac_address=mac_address,
@@ -623,27 +642,27 @@ class VZugApi:
             httpx.HTTPStatusError: If configuration endpoints are unavailable.
         """
         category_keys = await self.list_categories()
-        config_tree: AggConfig = {}
-        for category_key in category_keys:
+
+        async def build_category(category_key: str) -> AggCategory:
             category_raw, command_keys = await asyncio.gather(
                 self.get_category(category_key),
                 self.list_commands(category_key),
             )
-            category = AggCategory(
+            commands = await asyncio.gather(
+                *(self.get_command(command_key) for command_key in command_keys)
+            )
+            return AggCategory(
                 key=category_key,
                 description=category_raw.get("description", ""),
-                commands={},
+                commands=dict(zip(command_keys, commands, strict=True)),
             )
 
-            async def handle_command_key(command_key: str) -> None:
-                command_raw = await self.get_command(command_key)
-                category.commands[command_key] = command_raw
-
-            await asyncio.gather(
-                *(handle_command_key(command_key) for command_key in command_keys)
-            )
-            config_tree[category_key] = category
-        return config_tree
+        # categories are fetched concurrently; the connection pool limit keeps
+        # the device from being flooded with requests
+        categories = await asyncio.gather(
+            *(build_category(category_key) for category_key in category_keys)
+        )
+        return {category.key: category for category in categories}
 
     async def get_mac_address(self, *, default_on_error: bool = False) -> str:
         """Get the MAC address of the device.

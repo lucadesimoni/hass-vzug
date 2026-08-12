@@ -3,6 +3,7 @@ import logging
 from datetime import timedelta
 
 import yarl
+from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers import device_registry as dr
@@ -10,14 +11,18 @@ from homeassistant.helpers.entity import DeviceInfo
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
 from . import api
-from .const import DOMAIN
+from .const import (
+    DEFAULT_CONFIG_INTERVAL,
+    DEFAULT_STATE_INTERVAL,
+    DOMAIN,
+    UPDATE_COORD_ACTIVE_INTERVAL,
+    UPDATE_COORD_IDLE_INTERVAL,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
 StateCoordinator = DataUpdateCoordinator[api.AggState]
 UpdateCoordinator = DataUpdateCoordinator[api.AggUpdateStatus]
-UPDATE_COORD_IDLE_INTERVAL = timedelta(hours=6)
-UPDATE_COORD_ACTIVE_INTERVAL = timedelta(seconds=5)
 
 ConfigCoordinator = DataUpdateCoordinator[api.AggConfig]
 
@@ -56,6 +61,10 @@ class Shared:
         hass: HomeAssistant,
         base_url: yarl.URL,
         credentials: api.Credentials | None,
+        *,
+        config_entry: ConfigEntry | None = None,
+        state_interval: timedelta = DEFAULT_STATE_INTERVAL,
+        config_interval: timedelta = DEFAULT_CONFIG_INTERVAL,
     ) -> None:
         """Initialize Shared instance for a V-ZUG device.
 
@@ -63,6 +72,9 @@ class Shared:
             hass: Home Assistant instance.
             base_url: Base URL of the V-ZUG device.
             credentials: Optional credentials for authentication.
+            config_entry: Config entry the coordinators belong to.
+            state_interval: Polling interval for the state coordinator.
+            config_interval: Polling interval for the config coordinator.
         """
         self.hass = hass
         self.client = api.VZugApi(
@@ -74,22 +86,30 @@ class Shared:
             hass,
             _LOGGER,
             name="state",
-            update_interval=timedelta(seconds=30),
+            config_entry=config_entry,
+            update_interval=state_interval,
             update_method=self._fetch_state,
         )
         self.update_coord = DataUpdateCoordinator(
             hass,
             _LOGGER,
             name="update",
+            config_entry=config_entry,
             update_interval=UPDATE_COORD_IDLE_INTERVAL,
             update_method=self._fetch_update,
+            # firmware state barely ever changes, so skip waking up the entities
+            # when the fetched data is identical to the previous poll
+            always_update=False,
         )
         self.config_coord = DataUpdateCoordinator(
             hass,
             _LOGGER,
             name="config",
-            update_interval=timedelta(minutes=5),
+            config_entry=config_entry,
+            update_interval=config_interval,
             update_method=self._fetch_config,
+            # same reasoning as above: the config tree is mostly static
+            always_update=False,
         )
 
         # the rest will be set on first refresh
@@ -121,9 +141,12 @@ class Shared:
             raise ConfigEntryNotReady() from exc
 
     async def async_shutdown(self) -> None:
+        """Stop all coordinators and release the HTTP connection pool."""
         await self.state_coord.async_shutdown()
         await self.update_coord.async_shutdown()
         await self.config_coord.async_shutdown()
+        # without this every reload leaks the client and its open connections
+        await self.client.aclose()
 
     async def _post_first_refresh(self) -> None:
         mac_addr = dr.format_mac(self.meta.mac_address)
